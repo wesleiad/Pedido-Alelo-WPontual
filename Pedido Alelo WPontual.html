@@ -148,13 +148,14 @@ details summary { cursor: pointer; color: var(--suave); margin-top: 8px; }
       <label><input type="checkbox" id="soFaltas"> Só quem tem desconto, bônus ou pendência</label>
     </div>
     <div class="tabela max"><table>
-      <thead><tr><th>Enviar</th><th>Matr.</th><th title="Encarregado: recebe o valor próprio">Enc.</th><th>Nome</th><th>CPF</th><th>Nascimento</th><th>Faltas 1ª quinz.</th><th>Faltas 2ª quinz.</th><th class="num">Desconto</th><th class="num">Bônus</th><th class="num">Valor</th><th>Observação</th></tr></thead>
-      <tbody id="tbResultado"><tr><td colspan="12" class="ajuda">Carregue o espelho do WPontual.</td></tr></tbody>
+      <thead><tr><th>Enviar</th><th>Matr.</th><th title="Encarregado: recebe o valor próprio">Enc.</th><th title="Jovem aprendiz: não recebe VA, sai da lista (fica guardado para os próximos meses)">Aprendiz</th><th>Nome</th><th>CPF</th><th>Nascimento</th><th>Faltas 1ª quinz.</th><th>Faltas 2ª quinz.</th><th class="num">Desconto</th><th class="num">Bônus</th><th class="num">Valor</th><th>Observação</th></tr></thead>
+      <tbody id="tbResultado"><tr><td colspan="13" class="ajuda">Carregue o espelho do WPontual.</td></tr></tbody>
     </table></div>
     <div class="botoes" style="margin-top:12px">
       <button class="primario" id="btGerar" disabled>Gerar PMEPedidoAF.xlsx (+ conferência)</button>
       <button id="btConferencia" disabled>Só a planilha de conferência</button>
     </div>
+    <details id="boxAprendizes"><summary>Jovens aprendizes (não entram no pedido) – <span id="qtdAprendizes">0</span></summary><div id="listaAprendizes" class="ajuda" style="margin-top:6px"></div></details>
     <details><summary>Estão no cadastro mas não aparecem no espelho (não entram no pedido)</summary><div id="foraEspelho" class="ajuda" style="margin-top:6px"></div></details>
   </section>
 </main>
@@ -584,7 +585,7 @@ window.addEventListener('hashchange', () => location.reload());
 const COLUNAS = ['NOME_COLABORADOR','CPF','DATA_DE_NASCIMENTO','TIPO_DO_LOCAL','LOCAL_DE_ENTREGA','VALOR','FILIACAO_NOME_DA_MAE','EMAIL','TELEFONE_CELULAR','MATRICULA'];
 
 // ---------- dados guardados neste computador ----------
-let salvo = { cfg: { ...PADRAO }, cadastro: [], indicacoes: [], situacoesFalta: null, encarregados: [] };   // encarregados: matrículas marcadas
+let salvo = { cfg: { ...PADRAO }, cadastro: [], indicacoes: [], situacoesFalta: null, encarregados: [], aprendizes: [] };   // encarregados: matrículas marcadas
 try { const s = JSON.parse(localStorage.getItem(CHAVE) || 'null'); if (s) salvo = { ...salvo, ...s, cfg: { ...PADRAO, ...(s.cfg || {}) } }; } catch (e) {}
 function guardar() { try { localStorage.setItem(CHAVE, JSON.stringify(salvo)); } catch (e) {} }
 
@@ -1002,8 +1003,11 @@ function recalcular() {
   }
   linhas = [];
   const usados = new Set();
+  const aprendizes = new Set(salvo.aprendizes || []), aprendizesVistos = [];
   for (const e of espelhos) for (const f of e.funcionarios) {
     const chave = e.arquivo + '|' + f.matricula;
+    // Jovem aprendiz não recebe VA: não aparece na lista nem no pedido (marcação guardada por matrícula).
+    if (aprendizes.has(String(+f.matricula))) { const c = acharCadastro(f, e.cnpj); if (c) usados.add(c); aprendizesVistos.push(f); continue; }
     const faltas = faltasDoFuncionario(f, situacoesFalta);
     const nBonus = bonusPor.get(chave) || 0;
     const ehEnc = (salvo.encarregados || []).includes(String(+f.matricula));
@@ -1042,6 +1046,13 @@ function recalcular() {
   }
   linhas.sort((a, b) => normalizarNome(a.dados.nome).localeCompare(normalizarNome(b.dados.nome)));
   $('foraEspelho').innerHTML = salvo.cadastro.filter(c => !usados.has(c)).map(c => esc(c.nome)).join(' · ') || 'Ninguém.';
+  $('qtdAprendizes').textContent = aprendizesVistos.length;
+  $('listaAprendizes').innerHTML = aprendizesVistos.map(f => `<div style="display:flex;gap:8px;align-items:center;margin:3px 0">
+    <span>${esc(f.matricula)} – ${esc(f.nome)}</span><button type="button" data-desaprendiz="${esc(String(+f.matricula))}">Não é aprendiz (voltar para a lista)</button></div>`).join('')
+    || 'Ninguém marcado. Para tirar alguém do pedido, marque a coluna "Aprendiz" na lista.';
+  $('listaAprendizes').querySelectorAll('[data-desaprendiz]').forEach(b => b.onclick = () => {
+    salvo.aprendizes = (salvo.aprendizes || []).filter(m => m !== b.dataset.desaprendiz); guardar(); recalcular();
+  });
   mostrarResultado();
 }
 
@@ -1051,7 +1062,7 @@ function mostrarResultado() {
   const tb = $('tbResultado');
   const busca = normalizarNome($('busca').value);
   const so = $('soFaltas').checked;
-  if (!linhas.length) { tb.innerHTML = '<tr><td colspan="12" class="ajuda">Carregue o espelho do WPontual.</td></tr>'; $('totais').innerHTML = ''; atualizarBotoes(); return; }
+  if (!linhas.length) { tb.innerHTML = '<tr><td colspan="13" class="ajuda">Carregue o espelho do WPontual.</td></tr>'; $('totais').innerHTML = ''; atualizarBotoes(); return; }
   const vis = linhas.filter(l => (!busca || normalizarNome(l.dados.nome).includes(busca) || l.f.matricula === busca)
     && (!so || l.v.desconto || l.v.bonus || l.obs.some(o => o.t === 'erro' || o.s === 'Não está no cadastro')));
   tb.innerHTML = vis.map(l => {
@@ -1061,6 +1072,7 @@ function mostrarResultado() {
       <td><input type="checkbox" data-incluir="${i}" ${l.incluir ? 'checked' : ''}></td>
       <td>${esc(l.f.matricula)}</td>
       <td><input type="checkbox" data-enc="${i}" ${l.ehEnc ? 'checked' : ''} title="Encarregado"></td>
+      <td><input type="checkbox" data-aprendiz="${i}" title="Jovem aprendiz: sai da lista e do pedido"></td>
       <td><input type="text" data-nome="${i}" value="${esc(l.dados.nome)}" style="min-width:210px"></td>
       <td><input type="text" data-cpf="${i}" value="${esc(l.dados.cpf)}" placeholder="só números" inputmode="numeric" maxlength="14" style="width:118px${cpfOk ? '' : ';border-color:var(--erro)'}"></td>
       <td><input type="date" data-nasc="${i}" value="${esc(l.dados.nasc || '')}"></td>
@@ -1070,12 +1082,16 @@ function mostrarResultado() {
       <td class="num">${l.v.bonus ? '+' + moeda(l.v.bonus) : ''}</td>
       <td class="num"><input type="number" data-valor="${i}" value="${l.v.valor}" step="0.01" min="0" style="width:84px;text-align:right;font-weight:700"></td>
       <td>${l.obs.map(o => `<span class="tag ${o.t}">${esc(o.s)}</span>`).join(' ')}</td></tr>`;
-  }).join('') || '<tr><td colspan="12" class="ajuda">Ninguém com esse filtro.</td></tr>';
+  }).join('') || '<tr><td colspan="13" class="ajuda">Ninguém com esse filtro.</td></tr>';
   tb.querySelectorAll('[data-incluir]').forEach(cb => cb.onchange = () => { const l = linhas[+cb.dataset.incluir]; incluirManual.set(l.chave, cb.checked); l.incluir = cb.checked; mostrarResultado(); });
   // Tudo editável antes de gerar: nome, CPF, nascimento e valor. Nome/CPF/nascimento ficam guardados no cadastro deste computador.
   tb.querySelectorAll('[data-enc]').forEach(cb => cb.onchange = () => {
     const m = String(+linhas[+cb.dataset.enc].f.matricula); const s = new Set(salvo.encarregados || []);
     cb.checked ? s.add(m) : s.delete(m); salvo.encarregados = [...s]; guardar(); recalcular();
+  });
+  tb.querySelectorAll('[data-aprendiz]').forEach(cb => cb.onchange = () => {
+    const m = String(+linhas[+cb.dataset.aprendiz].f.matricula); const s = new Set(salvo.aprendizes || []);
+    s.add(m); salvo.aprendizes = [...s]; guardar(); recalcular();
   });
   tb.querySelectorAll('[data-nome]').forEach(inp => inp.onchange = () => { const n = inp.value.trim(); if (n) completarCadastro(linhas[+inp.dataset.nome], { nome: n }); });
   tb.querySelectorAll('[data-cpf]').forEach(inp => inp.onchange = () => { const d = soDigitos(inp.value); if (d.length === 11 || d === '') completarCadastro(linhas[+inp.dataset.cpf], { cpf: d }); else inp.style.borderColor = 'var(--erro)'; });
