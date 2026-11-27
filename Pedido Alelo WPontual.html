@@ -268,7 +268,7 @@ function lerEspelho(texto, nomeArquivo) {
     if (atual && (m = /^Data Admiss.o\.*:\s*(\d{2}\/\d{2}\/\d{4})/.exec(l))) { atual.admissao = dataBR(m[1]); continue; }
     // Linha de continuação do dia (sem data): "           |      | 16:49 17:18 Compensaç ..." = horas compensadas
     // da parte que o WPontual marcou como "Irregular"; vira Compensação (que nunca desconta).
-    if (atual && ultimoDia && /^[ *]\s*\|/.test(l) && /compens/i.test(l.split('|')[2] || '')) {
+    if (atual && ultimoDia && /^[ *]?\s*\|/.test(l) && /compens/i.test(l.split('|')[2] || '')) {
       for (const k of ['sit1', 'sit2']) {
         if (/^irregular$/i.test(ultimoDia[k])) {
           res.situacoes['Irregular'] = (res.situacoes['Irregular'] || 1) - 1;
@@ -276,6 +276,17 @@ function lerEspelho(texto, nomeArquivo) {
           ultimoDia[k] = 'Compensação';
           res.situacoes['Compensação'] = (res.situacoes['Compensação'] || 0) + 1;
         }
+      }
+      continue;
+    }
+    // Outras linhas de continuação: atestado, falta e falta justificada de PARTE do dia aparecem só aqui
+    // ("|  | 9:01 11:18 Atestado  11:18 14:20 Normal"). Antes eram ignoradas (corrigido 27/11/2026,
+    // conferido com o pedido real da Filial de out/2026).
+    if (atual && ultimoDia && /^[ *]?\s*\|/.test(l)) {
+      for (const s of situacoesDaJornada(l.split('|')[2])) {
+        if (/^normal$/i.test(s)) continue;
+        ultimoDia.extras.push(s);
+        res.situacoes[s] = (res.situacoes[s] || 0) + 1;
       }
       continue;
     }
@@ -293,12 +304,18 @@ function lerEspelho(texto, nomeArquivo) {
       const dia = +m[1], mes = +m[2];
       let ano = res.fim ? res.fim.getFullYear() : new Date().getFullYear();
       if (res.inicio && res.fim && mes === res.inicio.getMonth() + 1 && res.inicio.getFullYear() !== res.fim.getFullYear()) ano = res.inicio.getFullYear();
-      ultimoDia = { dia, mes, ano, sit1, sit2 };
+      ultimoDia = { dia, mes, ano, sit1, sit2, extras: [] };
       atual.dias.set(m[1] + '/' + m[2], ultimoDia);
       for (const s of [sit1, sit2]) if (s) res.situacoes[s] = (res.situacoes[s] || 0) + 1;
     }
   }
   return res;
+}
+
+// Coluna "Jornada Realizada" do modelo Portaria 671 -> situações ("Normal", "Atestado", "F a l t a"...).
+function situacoesDaJornada(col) {
+  return [...String(col || '').matchAll(/\d{1,2}:\d{2}\s+\d{1,2}:\d{2}\s+(\S+(?: \S+)*?)(?=\s{2,}|\s*$)/g)]
+    .map(x => x[1].replace(/\s+\d+$/, '').trim()).filter(Boolean);
 }
 
 // Situações que nunca descontam: Compensação (fixo) + palavras digitadas na tela (campo "Ignorar situações").
@@ -322,8 +339,12 @@ function ehFaltaPadrao(sit) {
 const GRUPOS_DESCONTO = [
   { id: 'atestado', rotulo: 'Atestado desconta', re: /atestad/i },
   { id: 'afastamento', rotulo: 'Afastamento (INSS, acidente…) desconta', re: /afast|acidente/i },
-  { id: 'licenca', rotulo: 'Licença (maternidade, gestante…) desconta', re: /licen|lic\./i }
+  { id: 'licenca', rotulo: 'Licença (maternidade, gestante…) desconta', re: /licen|lic\./i },
+  { id: 'suspensao', rotulo: 'Suspensão desconta', re: /suspen/i }
 ];
+// Padrão conferido com o pedido real da Filial de out/2026: o RH desconta afastamento e suspensão
+// (licença: sem caso para conferir, continua desligada).
+const DESCONTOS_PADRAO = { atestado: true, afastamento: true, licenca: false, suspensao: true };
 function grupoDaSituacao(sit) { const g = GRUPOS_DESCONTO.find(x => x.re.test(sit)); return g ? g.id : null; }
 
 // 1ª quinzena: dia 26 a 10 · 2ª quinzena: dia 11 a 25.
@@ -338,9 +359,10 @@ function faltasDoFuncionario(func, situacoesFalta) {
   let ant = null;
   for (const d of dias) {
     const c1 = conta(d.sit1), c2 = conta(d.sit2);
-    if (!c1 && !c2) { ant = null; continue; }
-    const motivo = [c1 && d.sit1, c2 && d.sit2].filter(Boolean).find(s => !/^f\s*a\s*l\s*t\s*a$/i.test(s.trim())) || '';
-    const meio = c1 && c2 ? '' : ' (½)';
+    const extras = (d.extras || []).filter(conta);
+    if (!c1 && !c2 && !extras.length) { ant = null; continue; }
+    const motivo = [c1 && d.sit1, c2 && d.sit2, ...extras].filter(Boolean).find(s => !/^f\s*a\s*l\s*t\s*a$/i.test(s.trim())) || '';
+    const meio = c1 && c2 ? '' : (c1 || c2) ? ' (½)' : ' (parcial)';
     const quinz = quinzenaDoDia(d.dia);
     const ddmm = String(d.dia).padStart(2, '0') + '/' + String(d.mes).padStart(2, '0');
     const t = new Date(d.ano, d.mes - 1, d.dia).getTime();
@@ -373,7 +395,7 @@ function fimExperiencia(admissao, dias) {
 
 if (typeof module !== 'undefined') {
   module.exports = { definirIgnoradas, ehIgnorada, normalizarNome, soDigitos, linhasDoRelatorio, lerEspelho, ehFaltaPadrao, quinzenaDoDia,
-    faltasDoFuncionario, calcularValor, GRUPOS_DESCONTO, grupoDaSituacao, fimExperiencia, dataBR, fmtData };
+    faltasDoFuncionario, calcularValor, GRUPOS_DESCONTO, DESCONTOS_PADRAO, situacoesDaJornada, grupoDaSituacao, fimExperiencia, dataBR, fmtData };
 }
 </script>
 <script>// Leitura direta (só leitura) da pasta Dados do WPontual: arquivos indexados Micro Focus COBOL.
@@ -585,6 +607,8 @@ for (const [id, k] of [['cfgValor','valorCheio'],['cfgDesconto','desconto'],['cf
 
 // Atestado / afastamento / licença: desconta ou recebe cheio (padrão: recebe cheio).
 if (salvo.cfg.atestadoDesconta) { salvo.cfg.descontos = { ...salvo.cfg.descontos, atestado: true }; delete salvo.cfg.atestadoDesconta; }
+// Regras v2 (27/11/2026): padrão conferido com o pedido real; vale uma vez, depois fica a escolha da tela.
+if (salvo.cfg.regrasV !== 2) { salvo.cfg.descontos = { ...salvo.cfg.descontos, ...DESCONTOS_PADRAO, licenca: !!(salvo.cfg.descontos || {}).licenca }; salvo.cfg.regrasV = 2; guardar(); }
 $('grupos').innerHTML = GRUPOS_DESCONTO.map(g => `<label style="display:flex;gap:8px;align-items:center;font-weight:600">
   <input type="checkbox" data-grupo="${g.id}" ${salvo.cfg.descontos[g.id] ? 'checked' : ''}> ${esc(g.rotulo)}</label>`).join('')
   + '<span class="ajuda">Desmarcado = recebe o VA cheio mesmo nesses dias. Marcado = conta como falta na quinzena.</span>';
@@ -1006,11 +1030,13 @@ function recalcular() {
     if (!dados.nasc) obs.push({ t: 'erro', s: 'Sem nascimento' });
     if (ehEnc) obs.push({ t: 'ok', s: 'Encarregado' });
     if (valorEditado) obs.push({ t: 'aviso', s: 'Valor editado' });
-    if (emExp) obs.push({ t: 'aviso', s: 'Em experiência até ' + fmtData(fimExpF) + ': valor cheio, faltas não descontam' });
-    else if (f.admissao && p && f.admissao > p.inicio) obs.push({ t: 'aviso', s: 'Admitido em ' + fmtData(f.admissao) });
+    // Admitido depois do início do período: fica fora e entra no próximo pedido (como o RH fez em out/2026).
+    const admitidoNoPeriodo = !!(f.admissao && p && f.admissao > p.inicio);
+    if (admitidoNoPeriodo) obs.push({ t: 'aviso', s: 'Admitido em ' + fmtData(f.admissao) + ': entra no próximo pedido' });
+    else if (emExp) obs.push({ t: 'aviso', s: 'Em experiência até ' + fmtData(fimExpF) + ': valor cheio, faltas não descontam' });
     if (v.valor <= 0) obs.push({ t: 'aviso', s: 'Valor zero: não vai no pedido' });
     if (nBonus) obs.push({ t: 'ok', s: nBonus + ' indicação(ões)' });
-    const padraoIncluir = !faltas.demitido && v.valor > 0;
+    const padraoIncluir = !faltas.demitido && v.valor > 0 && !admitidoNoPeriodo;
     const incluir = incluirManual.has(chave) ? incluirManual.get(chave) : padraoIncluir;
     linhas.push({ chave, f, e, cad, dados, faltas, v, obs, incluir, ehEnc, indicacoes: bonusInd.get(chave) || [] });
   }
