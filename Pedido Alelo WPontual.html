@@ -107,7 +107,7 @@ details summary { cursor: pointer; color: var(--suave); margin-top: 8px; }
         <label class="campo">Desconto por quinzena com falta (R$)<input type="number" id="cfgDesconto" step="0.01" min="0"></label>
         <label class="campo">Bônus por indicação (R$)<input type="number" id="cfgBonus" step="0.01" min="0"></label>
         <label class="campo">Experiência (dias)<input type="number" id="cfgExperiencia" step="1" min="1"></label>
-        <label class="campo">Valor cheio do encarregado (R$)<input type="number" id="cfgValorEnc" step="0.01" min="0"></label>
+        <label class="campo">Valor padrão do encarregado (R$)<input type="number" id="cfgValorEnc" step="0.01" min="0"></label>
       </div>
       <div id="grupos" style="display:grid;gap:6px;margin-top:12px"></div>
       <div style="margin-top:14px"><b>Ignorar situações (nunca descontam)</b>
@@ -148,7 +148,7 @@ details summary { cursor: pointer; color: var(--suave); margin-top: 8px; }
       <label><input type="checkbox" id="soFaltas"> Só quem tem desconto, bônus ou pendência</label>
     </div>
     <div class="tabela max"><table>
-      <thead><tr><th>Enviar</th><th>Matr.</th><th title="Encarregado: recebe o valor próprio">Enc.</th><th title="Jovem aprendiz: não recebe VA, sai da lista (fica guardado para os próximos meses)">Aprendiz</th><th>Nome</th><th>CPF</th><th>Nascimento</th><th>Faltas 1ª quinz.</th><th>Faltas 2ª quinz.</th><th class="num">Desconto</th><th class="num">Bônus</th><th class="num">Valor</th><th>Observação</th></tr></thead>
+      <thead><tr><th>Enviar</th><th>Matr.</th><th title="Encarregado: tem valor próprio; digite o valor na coluna Valor e ele fica guardado para os próximos meses">Enc.</th><th title="Jovem aprendiz: não recebe VA, sai da lista (fica guardado para os próximos meses)">Aprendiz</th><th>Nome</th><th>CPF</th><th>Nascimento</th><th>Faltas 1ª quinz.</th><th>Faltas 2ª quinz.</th><th class="num">Desconto</th><th class="num">Bônus</th><th class="num">Valor</th><th>Observação</th></tr></thead>
       <tbody id="tbResultado"><tr><td colspan="13" class="ajuda">Carregue o espelho do WPontual.</td></tr></tbody>
     </table></div>
     <div class="botoes" style="margin-top:12px">
@@ -386,6 +386,17 @@ function calcularValor(faltas, cfg, bonusQtd) {
   return { quinzenas, desconto, bonus, valor: Math.max(0, cfg.valorCheio - desconto) + bonus };
 }
 
+// Admitido depois do início do período (regra do RH, conferida com os pedidos de out/2026):
+// entrou até o 1º dia útil do período = cálculo normal (null); depois disso, até o dia 15 do mês final = R$ 150 fixos;
+// mais tarde = fora (0).
+function valorAdmitidoNoPeriodo(admissao, inicio, fim, parcela) {
+  if (!admissao || !inicio || !fim) return null;
+  const primeiroUtil = new Date(inicio.getTime());
+  while (primeiroUtil.getDay() === 0 || primeiroUtil.getDay() === 6) primeiroUtil.setDate(primeiroUtil.getDate() + 1);
+  if (admissao <= primeiroUtil) return null;
+  return admissao <= new Date(fim.getFullYear(), fim.getMonth(), 15, 12) ? parcela : 0;
+}
+
 // Fim da experiência = admissão + N dias - 1 (ex.: 90 dias).
 function fimExperiencia(admissao, dias) {
   if (!admissao) return null;
@@ -396,7 +407,7 @@ function fimExperiencia(admissao, dias) {
 
 if (typeof module !== 'undefined') {
   module.exports = { definirIgnoradas, ehIgnorada, normalizarNome, soDigitos, linhasDoRelatorio, lerEspelho, ehFaltaPadrao, quinzenaDoDia,
-    faltasDoFuncionario, calcularValor, GRUPOS_DESCONTO, DESCONTOS_PADRAO, situacoesDaJornada, grupoDaSituacao, fimExperiencia, dataBR, fmtData };
+    faltasDoFuncionario, calcularValor, GRUPOS_DESCONTO, DESCONTOS_PADRAO, situacoesDaJornada, grupoDaSituacao, fimExperiencia, valorAdmitidoNoPeriodo, dataBR, fmtData };
 }
 </script>
 <script>// Leitura direta (só leitura) da pasta Dados do WPontual: arquivos indexados Micro Focus COBOL.
@@ -1011,12 +1022,11 @@ function recalcular() {
     const faltas = faltasDoFuncionario(f, situacoesFalta);
     const nBonus = bonusPor.get(chave) || 0;
     const ehEnc = (salvo.encarregados || []).includes(String(+f.matricula));
-    const cfgPessoa = ehEnc ? { ...salvo.cfg, valorCheio: salvo.cfg.valorEncarregado } : salvo.cfg;   // encarregado tem valor próprio
+    const cfgPessoa = ehEnc ? { ...salvo.cfg, valorCheio: (salvo.valorEnc || {})[String(+f.matricula)] ?? salvo.cfg.valorEncarregado } : salvo.cfg;   // encarregado tem valor próprio
     const v = calcularValor(faltas, cfgPessoa, nBonus);
-    // Em experiência (admissão + N dias ainda não terminou no fim do período): recebe o valor cheio e as faltas NÃO descontam.
-    const fimExpF = fimExperiencia(f.admissao, salvo.cfg.experiencia);
-    const emExp = !!(fimExpF && p && fimExpF > p.fim);
-    if (emExp) { v.valor = cfgPessoa.valorCheio + v.bonus; v.desconto = 0; v.quinzenas = 0; }
+    // Admitido depois do 1º dia útil do período: R$ 150 (até o dia 15) ou fora. Experiência desconta normalmente.
+    const vAdm = p ? valorAdmitidoNoPeriodo(f.admissao, p.inicio, p.fim, salvo.cfg.desconto) : null;
+    if (vAdm !== null) { v.valor = vAdm + (vAdm ? v.bonus : 0); v.desconto = 0; v.quinzenas = 0; }
     const valorEditado = valorManual.has(chave);
     if (valorEditado) v.valor = valorManual.get(chave);
     const cad = acharCadastro(f, e.cnpj);
@@ -1034,13 +1044,10 @@ function recalcular() {
     if (!dados.nasc) obs.push({ t: 'erro', s: 'Sem nascimento' });
     if (ehEnc) obs.push({ t: 'ok', s: 'Encarregado' });
     if (valorEditado) obs.push({ t: 'aviso', s: 'Valor editado' });
-    // Admitido depois do início do período: fica fora e entra no próximo pedido (como o RH fez em out/2026).
-    const admitidoNoPeriodo = !!(f.admissao && p && f.admissao > p.inicio);
-    if (admitidoNoPeriodo) obs.push({ t: 'aviso', s: 'Admitido em ' + fmtData(f.admissao) + ': entra no próximo pedido' });
-    else if (emExp) obs.push({ t: 'aviso', s: 'Em experiência até ' + fmtData(fimExpF) + ': valor cheio, faltas não descontam' });
+    if (vAdm !== null) obs.push({ t: 'aviso', s: 'Admitido em ' + fmtData(f.admissao) + (vAdm ? ': valor parcial' : ': entra no próximo pedido') });
     if (v.valor <= 0) obs.push({ t: 'aviso', s: 'Valor zero: não vai no pedido' });
     if (nBonus) obs.push({ t: 'ok', s: nBonus + ' indicação(ões)' });
-    const padraoIncluir = !faltas.demitido && v.valor > 0 && !admitidoNoPeriodo;
+    const padraoIncluir = !faltas.demitido && v.valor > 0;
     const incluir = incluirManual.has(chave) ? incluirManual.get(chave) : padraoIncluir;
     linhas.push({ chave, f, e, cad, dados, faltas, v, obs, incluir, ehEnc, indicacoes: bonusInd.get(chave) || [] });
   }
@@ -1098,6 +1105,12 @@ function mostrarResultado() {
   tb.querySelectorAll('[data-nasc]').forEach(inp => inp.onchange = () => completarCadastro(linhas[+inp.dataset.nasc], { nasc: inp.value }));
   tb.querySelectorAll('[data-valor]').forEach(inp => inp.onchange = () => {
     const l = linhas[+inp.dataset.valor], x = parseFloat(inp.value);
+    // Encarregado: o valor digitado vira o valor cheio dessa pessoa (guardado para os próximos meses).
+    if (l.ehEnc && !isNaN(x) && x >= 0) {
+      salvo.valorEnc = salvo.valorEnc || {};
+      salvo.valorEnc[String(+l.f.matricula)] = Math.max(0, x + l.v.desconto - l.v.bonus);
+      valorManual.delete(l.chave); guardar(); recalcular(); return;
+    }
     if (isNaN(x) || x < 0) valorManual.delete(l.chave); else valorManual.set(l.chave, x);
     recalcular();
   });

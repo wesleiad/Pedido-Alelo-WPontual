@@ -30,7 +30,9 @@ TODO MÊS (depois do dia 25)
 REGRAS: iguais ao Pedido Alelo VA (R$ 300; falta em uma quinzena -R$ 150; nas duas = R$ 0).
  Descontam (conferido com o pedido real da Filial de out/2026): falta, falta justificada, atestado,
  afastamento e suspensão, inclusive quando é só parte do dia. Licença não desconta (dá para mudar na tela).
- Admitido depois do início do período (dia 26) fica fora e entra no próximo pedido.
+ Admitido no período: até o 1º dia útil = cálculo normal; depois, até o dia 15 = R$ 150; mais tarde = fica fora.
+ Em experiência desconta falta/atestado como os demais.
+ Encarregado: marque "Enc." e digite o valor da pessoa na coluna Valor (fica guardado para os próximos meses).
  Jovem aprendiz: marque a coluna "Aprendiz" na lista; a pessoa sai da lista e do pedido e fica guardada
  para os próximos meses (para desfazer: seção "Jovens aprendizes", abaixo da lista).
  Valores especiais (ex.: lançados à mão pelo RH): edite o valor direto na lista.
