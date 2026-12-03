@@ -375,7 +375,7 @@ function faltasDoFuncionario(func, situacoesFalta) {
     }
   }
   const texto = g => g.ini + (g.fim !== g.ini ? ' a ' + g.fim : '') + g.meio + (g.motivo ? ' – ' + g.motivo : '');
-  const demitido = [...func.dias.values()].some(d => /demiss/i.test(d.sit1 + ' ' + d.sit2));
+  const demitido = [...func.dias.values()].some(d => /demiss/i.test([d.sit1, d.sit2, ...(d.extras || [])].join(' ')));
   return { q1: q[1].map(texto), q2: q[2].map(texto), demitido };
 }
 
@@ -603,8 +603,16 @@ function guardar() { try { localStorage.setItem(CHAVE, JSON.stringify(salvo)); }
 let espelhos = [];            // resultados de lerEspelho
 let situacoesFalta = new Set();
 let cpfFixo = {};   // matrícula -> CPF (dados/<Empresa>/cadastro.json, tirado do CADPONN do WPontual)
-let incluirManual = new Map(); // chave -> true/false escolhido na tela
-let valorManual = new Map();   // chave -> valor digitado no resultado (vale até recarregar a página)
+// Ajustes à mão (valor e "Enviar"), guardados por mês do pedido e matrícula: valem só para aquele mês.
+function ajusteDe(f) { return ((salvo.ajustes || {})[refPeriodo(periodoAtual())] || {})[String(+f.matricula)] || {}; }
+function ajustar(f, campo, x) {   // x undefined = desfaz
+  const ref = refPeriodo(periodoAtual()), m = String(+f.matricula);
+  salvo.ajustes = salvo.ajustes || {};
+  const mes = salvo.ajustes[ref] = salvo.ajustes[ref] || {}, a = { ...mes[m] };
+  if (x === undefined) delete a[campo]; else a[campo] = x;
+  if (Object.keys(a).length) mes[m] = a; else delete mes[m];
+  guardar();
+}
 let pagarManual = new Map();   // id indicação -> true/false
 let linhas = [];               // resultado calculado
 
@@ -1027,8 +1035,8 @@ function recalcular() {
     // Admitido depois do 1º dia útil do período: R$ 150 (até o dia 15) ou fora. Experiência desconta normalmente.
     const vAdm = p ? valorAdmitidoNoPeriodo(f.admissao, p.inicio, p.fim, salvo.cfg.desconto) : null;
     if (vAdm !== null) { v.valor = vAdm + (vAdm ? v.bonus : 0); v.desconto = 0; v.quinzenas = 0; }
-    const valorEditado = valorManual.has(chave);
-    if (valorEditado) v.valor = valorManual.get(chave);
+    const aj = ajusteDe(f), valorEditado = aj.valor !== undefined;
+    if (valorEditado) v.valor = aj.valor;
     const cad = acharCadastro(f, e.cnpj);
     if (cad) usados.add(cad);
     const dados = {
@@ -1048,7 +1056,8 @@ function recalcular() {
     if (v.valor <= 0) obs.push({ t: 'aviso', s: 'Valor zero: não vai no pedido' });
     if (nBonus) obs.push({ t: 'ok', s: nBonus + ' indicação(ões)' });
     const padraoIncluir = !faltas.demitido && v.valor > 0;
-    const incluir = incluirManual.has(chave) ? incluirManual.get(chave) : padraoIncluir;
+    const incluir = aj.incluir !== undefined ? aj.incluir : padraoIncluir;
+    if (aj.incluir !== undefined && aj.incluir !== padraoIncluir) obs.push({ t: 'aviso', s: aj.incluir ? 'Incluído à mão' : 'Retirado à mão' });
     linhas.push({ chave, f, e, cad, dados, faltas, v, obs, incluir, ehEnc, indicacoes: bonusInd.get(chave) || [] });
   }
   linhas.sort((a, b) => normalizarNome(a.dados.nome).localeCompare(normalizarNome(b.dados.nome)));
@@ -1090,7 +1099,7 @@ function mostrarResultado() {
       <td class="num"><input type="number" data-valor="${i}" value="${l.v.valor}" step="0.01" min="0" style="width:84px;text-align:right;font-weight:700"></td>
       <td>${l.obs.map(o => `<span class="tag ${o.t}">${esc(o.s)}</span>`).join(' ')}</td></tr>`;
   }).join('') || '<tr><td colspan="13" class="ajuda">Ninguém com esse filtro.</td></tr>';
-  tb.querySelectorAll('[data-incluir]').forEach(cb => cb.onchange = () => { const l = linhas[+cb.dataset.incluir]; incluirManual.set(l.chave, cb.checked); l.incluir = cb.checked; mostrarResultado(); });
+  tb.querySelectorAll('[data-incluir]').forEach(cb => cb.onchange = () => { const l = linhas[+cb.dataset.incluir]; ajustar(l.f, 'incluir', cb.checked); recalcular(); });
   // Tudo editável antes de gerar: nome, CPF, nascimento e valor. Nome/CPF/nascimento ficam guardados no cadastro deste computador.
   tb.querySelectorAll('[data-enc]').forEach(cb => cb.onchange = () => {
     const m = String(+linhas[+cb.dataset.enc].f.matricula); const s = new Set(salvo.encarregados || []);
@@ -1109,9 +1118,9 @@ function mostrarResultado() {
     if (l.ehEnc && !isNaN(x) && x >= 0) {
       salvo.valorEnc = salvo.valorEnc || {};
       salvo.valorEnc[String(+l.f.matricula)] = Math.max(0, x + l.v.desconto - l.v.bonus);
-      valorManual.delete(l.chave); guardar(); recalcular(); return;
+      ajustar(l.f, 'valor', undefined); recalcular(); return;
     }
-    if (isNaN(x) || x < 0) valorManual.delete(l.chave); else valorManual.set(l.chave, x);
+    ajustar(l.f, 'valor', isNaN(x) || x < 0 ? undefined : x);   // campo vazio volta ao valor calculado
     recalcular();
   });
 

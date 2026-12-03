@@ -35,7 +35,9 @@ REGRAS: iguais ao Pedido Alelo VA (R$ 300; falta em uma quinzena -R$ 150; nas du
  Encarregado: marque "Enc." e digite o valor da pessoa na coluna Valor (fica guardado para os próximos meses).
  Jovem aprendiz: marque a coluna "Aprendiz" na lista; a pessoa sai da lista e do pedido e fica guardada
  para os próximos meses (para desfazer: seção "Jovens aprendizes", abaixo da lista).
- Valores especiais (ex.: lançados à mão pelo RH): edite o valor direto na lista.
+ Valores especiais (ex.: liberado à mão pelo RH): edite o valor direto na lista. Quem não deve receber (afastado etc.):
+  desmarque "Enviar". Os dois ajustes ficam guardados só para o mês do pedido (apague o valor para voltar ao calculado).
+  Licença maternidade recebe.
 CNPJ de entrega: Matriz 02.809.886/0002-25; Filial 02.809.886/0001-44 (veio do cabeçalho do espelho da Filial; conferir, dá para alterar na tela).
 
 Código-fonte em _build\ (python _build\montar.py remonta o HTML).
